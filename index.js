@@ -9,7 +9,7 @@ import { extension_settings } from "../../../extensions.js";
 
 import { ExColor } from "./ExColor.js";
 import { CharacterType, STCharacter } from "./STCharacter.js";
-import { getImageVibrant, getValidSwatch } from "./color-utils.js";
+import { getImageVibrant, getMostVividSwatch } from "./color-utils.js";
 import { createColorSourceDropdown, createColorTargetDropdown, createColorTextPickerCombo } from "./element-creators.js";
 import { initializeSettings } from "./settings-utils.js";
 import { 
@@ -167,31 +167,32 @@ function getSettingsForChar(charType) {
 }
 
 /**
+ * Returns the given HSL color, nudged into a range that both keeps the
+ * character's identity (hue and saturation) and stays readable on the dark UI.
  * 
- * @param {import("./ExColor.js").ColorArray} rgb 
- * @returns {import("./ExColor.js").ColorArray}
+ * @param {[number, number, number, number?]} hsl 
+ * @returns {[number, number, number, number?]}
  */
-function makeBetterContrast(rgb) {
-    const [h, s, l, a] = ExColor.rgb2hsl(rgb);
+function makeBetterContrast(hsl) {
+    const [h, s, l, a] = hsl;
 
-    // TODO: Very arbitrary and probably doesn't really make sense.
-    // Change this?
+    // Preserve the hue/identity; give pale picks a nudge toward colour.
     const nHue = h;
-    const nSat = s > 0.5 ? s - 0.1 : s + 0.3;
-    const nLum = l > 0.7 ? l : 0.7;
+    const nSat = s < 0.35 ? 0.35 + s * 0.7 : (s > 0.85 ? 0.85 : s);
+    // Clamp lightness so colours don't collapse into identical washed-out tans.
+    const nLum = l < 0.55 ? 0.55 : (l > 0.72 ? 0.72 : l);
 
-    return ExColor.hsl2rgb([nHue, nSat, nLum, a]);
+    return [nHue, nSat, nLum, a];
 }
 
 /**
  *  
  * @param {HTMLImageElement} image 
- * @param  {...(keyof VibrantSwatches)} swatchKeys 
  * @returns {Promise<[number, number, number]?>}
  */
-async function getVibrantColorRgb(image, ...swatchKeys) {
+async function getVibrantColorRgb(image) {
     const vibrant = await getImageVibrant(image);
-    const swatch = getValidSwatch(vibrant.swatches(), ...swatchKeys);
+    const swatch = getMostVividSwatch(vibrant.swatches());
     return swatch?.getRgb();
 }
 
@@ -213,9 +214,9 @@ async function getCharacterDialogueColor(stChar) {
                 return avatarVibrantColorCache[stChar.uid];
             }
             const avatar = stChar.getAvatarImageThumbnail();
-            const colorRgb = await getVibrantColorRgb(avatar, "Vibrant", "Muted");
-            const betterContrastRgb = colorRgb ? makeBetterContrast(colorRgb) : DEFAULT_STATIC_DIALOGUE_COLOR_RGB;
-            const exColor = ExColor.fromRgb(betterContrastRgb);
+            const colorRgb = await getVibrantColorRgb(avatar);
+            const betterContrastHsl = colorRgb ? makeBetterContrast(ExColor.rgb2hsl(colorRgb)) : ExColor.rgb2hsl(DEFAULT_STATIC_DIALOGUE_COLOR_RGB);
+            const exColor = ExColor.fromHsl(betterContrastHsl);
             avatarVibrantColorCache[stChar.uid] = exColor;
             return exColor;
         }
